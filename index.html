@@ -28,10 +28,15 @@
   .editor-header { padding: 10px 16px; border-bottom: 1px solid #e1e4e8; display: flex; gap: 10px; align-items: center; }
   .editor-header input#note-title { flex: 1; font-size: 18px; font-weight: 600; border: none; outline: none; }
   .editor-header select, .editor-header input#note-tags { padding: 5px 8px; border: 1px solid #d1d5da; border-radius: 4px; font-size: 13px; }
+  .btn-mode { background: #6a737d; color: #fff; border: none; padding: 6px 10px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
   .btn-del { background: #d73a49; color: #fff; border: none; padding: 6px 10px; border-radius: 4px; cursor: pointer; }
   .btn-save { background: #0366d6; color: #fff; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; }
 
   .workspace { flex: 1; display: flex; overflow: hidden; }
+  .workspace.mode-edit #preview { display: none; }
+  .workspace.mode-edit textarea#note-body { border-right: none; }
+  .workspace.mode-view textarea#note-body { display: none; }
+
   textarea#note-body { flex: 1; padding: 16px; border: none; border-right: 1px solid #e1e4e8; resize: none; outline: none; font-family: monospace; font-size: 14px; line-height: 1.6; }
   #preview { flex: 1; padding: 16px; overflow-y: auto; line-height: 1.6; background: #fafbfc; }
   #preview h1, #preview h2, #preview h3 { margin: 12px 0 8px; }
@@ -62,7 +67,8 @@
     <input type="text" id="note-title" placeholder="Заголовок заметки...">
     <select id="note-folder"></select>
     <input type="text" id="note-tags" placeholder="Теги через запятую">
-    <button class="btn-save" onclick="saveCurrentNote()">Сохранить</button>
+    <button class="btn-mode" id="mode-btn" onclick="cycleViewMode()" title="Переключить режим (Ctrl+E)">Вид: 2 окна</button>
+    <button class="btn-save" id="save-btn" onclick="saveCurrentNote()" title="Сохранить (Ctrl+S)">Сохранить</button>
     <button class="btn-del" onclick="deleteCurrentNote()">Удалить</button>
   </div>
   <div class="workspace">
@@ -70,8 +76,43 @@
     <div id="preview"></div>
   </div>
 </div>
-
 <script>
+const VIEW_MODE_KEY = 'joplin_lite_view_mode';
+const viewModes = [
+  { cls: '', label: 'Вид: 2 окна' },
+  { cls: 'mode-edit', label: 'Вид: Редактор' },
+  { cls: 'mode-view', label: 'Вид: Просмотр' }
+];
+let currentModeIdx = parseInt(localStorage.getItem(VIEW_MODE_KEY) || '0', 10);
+if (isNaN(currentModeIdx) || currentModeIdx < 0 || currentModeIdx >= viewModes.length) {
+  currentModeIdx = 0;
+}
+
+function applyViewMode(idx) {
+  currentModeIdx = idx;
+  localStorage.setItem(VIEW_MODE_KEY, String(idx));
+  const ws = document.querySelector('.workspace');
+  ws.className = ('workspace ' + viewModes[idx].cls).trim();
+  document.getElementById('mode-btn').textContent = viewModes[idx].label;
+}
+
+function cycleViewMode() {
+  applyViewMode((currentModeIdx + 1) % viewModes.length);
+}
+
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+    const key = e.key.toLowerCase();
+    if (key === 'e') {
+      e.preventDefault();
+      cycleViewMode();
+    } else if (key === 's') {
+      e.preventDefault();
+      saveCurrentNote();
+    }
+  }
+});
+
 let state = { filterType: 'all', filterId: null, currentNoteId: null, folders: [], notes: [] };
 
 async function api(path, method = 'GET', body = null) {
@@ -199,6 +240,12 @@ async function saveCurrentNote() {
     parent_id: document.getElementById('note-folder').value || null,
     tags
   });
+
+  const btn = document.getElementById('save-btn');
+  const oldText = btn.textContent;
+  btn.textContent = 'Сохранено ✓';
+  setTimeout(() => { btn.textContent = oldText; }, 1000);
+
   await loadMeta();
   await loadNotes();
 }
@@ -216,6 +263,7 @@ async function deleteCurrentNote() {
 }
 
 (async () => {
+  applyViewMode(currentModeIdx);
   await loadMeta();
   await loadNotes();
   if (state.notes.length > 0) await openNote(state.notes[0].id);

@@ -3,15 +3,15 @@ import sqlite3
 import time
 import urllib.parse
 import uuid
+import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
-DB_FILE = BASE_DIR / "joplin_local.db"
+DB_FILE = Path(os.environ.get("JOPLIN_DB_PATH", BASE_DIR / "joplin_local.db"))
 HTML_FILE = BASE_DIR / "index.html"
-HOST = "127.0.0.1"
-PORT = 8181
-
+HOST = os.environ.get("JOPLIN_HOST", "127.0.0.1")
+PORT = int(os.environ.get("JOPLIN_PORT", 8181))
 
 def get_db():
     conn = sqlite3.connect(DB_FILE)
