@@ -1,0 +1,22 @@
+# Локальная база данных SQLite и её временные файлы (WAL/SHM/Journal)
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+joplin_local.db
+
+# Временные файлы Python и окружения
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.uv/
+
+# Артефакты сборки Debian-пакета
+pkg/
+*.deb
+
+# Системные файлы и IDE
+.DS_Store
+.vscode/
+.idea/

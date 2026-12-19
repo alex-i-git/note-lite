@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Joplin Lite (SQLite)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { display: flex; height: 100vh; color: #2c3e50; background: #f8f9fa; }
+  #sidebar { width: 240px; background: #1e272e; color: #d2dae2; display: flex; flex-direction: column; padding: 12px; }
+  #sidebar h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: #808e9b; margin: 14px 0 6px; display: flex; justify-content: space-between; align-items: center; }
+  #sidebar button.add-btn { background: #3c40c6; color: #fff; border: none; border-radius: 4px; padding: 2px 7px; cursor: pointer; font-size: 14px; }
+  .nav-item { padding: 7px 10px; border-radius: 5px; cursor: pointer; font-size: 14px; margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nav-item:hover { background: #2f3640; }
+  .nav-item.active { background: #3c40c6; color: #fff; font-weight: 500; }
+
+  #notelist { width: 280px; background: #fff; border-right: 1px solid #e1e4e8; display: flex; flex-direction: column; }
+  .search-bar { padding: 10px; border-bottom: 1px solid #e1e4e8; display: flex; gap: 6px; }
+  .search-bar input { flex: 1; padding: 6px 10px; border: 1px solid #d1d5da; border-radius: 4px; outline: none; }
+  .search-bar button { padding: 6px 10px; background: #2ea44f; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; }
+  #notes-container { flex: 1; overflow-y: auto; }
+  .note-card { padding: 12px; border-bottom: 1px solid #f1f3f5; cursor: pointer; }
+  .note-card:hover { background: #f6f8fa; }
+  .note-card.active { background: #ebf3ff; border-left: 3px solid #0366d6; }
+  .note-card-title { font-weight: 600; font-size: 14px; margin-bottom: 4px; }
+  .note-card-preview { font-size: 12px; color: #6a737d; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  #editor-pane { flex: 1; display: flex; flex-direction: column; background: #fff; }
+  .editor-header { padding: 10px 16px; border-bottom: 1px solid #e1e4e8; display: flex; gap: 10px; align-items: center; }
+  .editor-header input#note-title { flex: 1; font-size: 18px; font-weight: 600; border: none; outline: none; }
+  .editor-header select, .editor-header input#note-tags { padding: 5px 8px; border: 1px solid #d1d5da; border-radius: 4px; font-size: 13px; }
+  .btn-del { background: #d73a49; color: #fff; border: none; padding: 6px 10px; border-radius: 4px; cursor: pointer; }
+  .btn-save { background: #0366d6; color: #fff; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; }
+
+  .workspace { flex: 1; display: flex; overflow: hidden; }
+  textarea#note-body { flex: 1; padding: 16px; border: none; border-right: 1px solid #e1e4e8; resize: none; outline: none; font-family: monospace; font-size: 14px; line-height: 1.6; }
+  #preview { flex: 1; padding: 16px; overflow-y: auto; line-height: 1.6; background: #fafbfc; }
+  #preview h1, #preview h2, #preview h3 { margin: 12px 0 8px; }
+  #preview code { background: #eef1f5; padding: 2px 5px; border-radius: 3px; }
+  #preview ul { margin-left: 20px; margin-bottom: 10px; }
+</style>
+</head>
+<body>
+
+<div id="sidebar">
+  <div class="nav-item active" onclick="selectFilter('all', null, this)">Все заметки</div>
+  <h3>Блокноты <button class="add-btn" onclick="createFolder()" title="Новый блокнот">+</button></h3>
+  <div id="folders-list"></div>
+  <h3>Теги</h3>
+  <div id="tags-list"></div>
+</div>
+
+<div id="notelist">
+  <div class="search-bar">
+    <input type="text" id="search-input" placeholder="Поиск..." oninput="loadNotes()">
+    <button onclick="createNote()" title="Новая заметка">+</button>
+  </div>
+  <div id="notes-container"></div>
+</div>
+
+<div id="editor-pane">
+  <div class="editor-header">
+    <input type="text" id="note-title" placeholder="Заголовок заметки...">
+    <select id="note-folder"></select>
+    <input type="text" id="note-tags" placeholder="Теги через запятую">
+    <button class="btn-save" onclick="saveCurrentNote()">Сохранить</button>
+    <button class="btn-del" onclick="deleteCurrentNote()">Удалить</button>
+  </div>
+  <div class="workspace">
+    <textarea id="note-body" placeholder="Пишите в Markdown..." oninput="renderPreview()"></textarea>
+    <div id="preview"></div>
+  </div>
+</div>
+
+<script>
+let state = { filterType: 'all', filterId: null, currentNoteId: null, folders: [], notes: [] };
+
+async function api(path, method = 'GET', body = null) {
+  const opts = { method, headers: { 'Content-Type': 'application/json' } };
+  if (body) opts.body = JSON.stringify(body);
+  const res = await fetch(path, opts);
+  return res.json();
+}
+
+function escapeHtml(str) {
+  return str.replace(/[&<>"']/g, m => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[m]));
+}
+
+function simpleMarkdown(md) {
+  return escapeHtml(md)
+    .replace(/^### (.*$)/gim, '<h3>$1</h3>')
+    .replace(/^## (.*$)/gim, '<h2>$1</h2>')
+    .replace(/^# (.*$)/gim, '<h1>$1</h1>')
+    .replace(/\*\*(.*?)\*\*/gim, '<b>$1</b>')
+    .replace(/\*(.*?)\*/gim, '<i>$1</i>')
+    .replace(/`(.*?)`/gim, '<code>$1</code>')
+    .replace(/^\- (.*$)/gim, '<ul><li>$1</li></ul>')
+    .replace(/<\/ul>\n<ul>/gim, '\n')
+    .replace(/\n/gim, '<br>');
+}
+
+function renderPreview() {
+  document.getElementById('preview').innerHTML = simpleMarkdown(document.getElementById('note-body').value);
+}
+
+async function loadMeta() {
+  state.folders = await api('/api/folders');
+  const tags = await api('/api/tags');
+
+  const fList = document.getElementById('folders-list');
+  const fSelect = document.getElementById('note-folder');
+  fList.innerHTML = '';
+  fSelect.innerHTML = '<option value="">Без блокнота</option>';
+
+  state.folders.forEach(f => {
+    const div = document.createElement('div');
+    div.className = 'nav-item' + (state.filterType === 'folder' && state.filterId === f.id ? ' active' : '');
+    div.textContent = '📁 ' + f.title;
+    div.onclick = () => selectFilter('folder', f.id, div);
+    fList.appendChild(div);
+
+    const opt = document.createElement('option');
+    opt.value = f.id;
+    opt.textContent = f.title;
+    fSelect.appendChild(opt);
+  });
+
+  const tList = document.getElementById('tags-list');
+  tList.innerHTML = '';
+  tags.forEach(t => {
+    const div = document.createElement('div');
+    div.className = 'nav-item' + (state.filterType === 'tag' && state.filterId === t.id ? ' active' : '');
+    div.textContent = '# ' + t.title;
+    div.onclick = () => selectFilter('tag', t.id, div);
+    tList.appendChild(div);
+  });
+}
+
+function selectFilter(type, id, el) {
+  state.filterType = type;
+  state.filterId = id;
+  document.querySelectorAll('.nav-item').forEach(i => i.classList.remove('active'));
+  if (el) el.classList.add('active');
+  loadNotes();
+}
+
+async function loadNotes() {
+  const q = encodeURIComponent(document.getElementById('search-input').value);
+  let url = `/api/notes?q=${q}`;
+  if (state.filterType === 'folder' && state.filterId) url += `&folder_id=${state.filterId}`;
+  if (state.filterType === 'tag' && state.filterId) url += `&tag_id=${state.filterId}`;
+
+  state.notes = await api(url);
+  const container = document.getElementById('notes-container');
+  container.innerHTML = '';
+
+  state.notes.forEach(n => {
+    const card = document.createElement('div');
+    card.className = 'note-card' + (n.id === state.currentNoteId ? ' active' : '');
+    card.innerHTML = `<div class="note-card-title">${escapeHtml(n.title || 'Без названия')}</div>
+                      <div class="note-card-preview">${escapeHtml(n.body.slice(0, 60))}</div>`;
+    card.onclick = () => openNote(n.id);
+    container.appendChild(card);
+  });
+}
+
+async function openNote(id) {
+  const note = await api(`/api/notes/${id}`);
+  state.currentNoteId = note.id;
+  document.getElementById('note-title').value = note.title;
+  document.getElementById('note-body').value = note.body;
+  document.getElementById('note-folder').value = note.parent_id || '';
+  document.getElementById('note-tags').value = (note.tags || []).join(', ');
+  renderPreview();
+  loadNotes();
+}
+
+async function createFolder() {
+  const title = prompt('Название нового блокнота:');
+  if (!title) return;
+  await api('/api/folders', 'POST', { title });
+  await loadMeta();
+}
+
+async function createNote() {
+  const parent_id = state.filterType === 'folder' ? state.filterId : (state.folders[0]?.id || null);
+  const res = await api('/api/notes', 'POST', { title: 'Новая заметка', body: '', parent_id });
+  await loadNotes();
+  await openNote(res.id);
+}
+
+async function saveCurrentNote() {
+  if (!state.currentNoteId) return;
+  const tags = document.getElementById('note-tags').value
+    .split(',').map(t => t.trim()).filter(Boolean);
+
+  await api(`/api/notes/${state.currentNoteId}`, 'PUT', {
+    title: document.getElementById('note-title').value,
+    body: document.getElementById('note-body').value,
+    parent_id: document.getElementById('note-folder').value || null,
+    tags
+  });
+  await loadMeta();
+  await loadNotes();
+}
+
+async function deleteCurrentNote() {
+  if (!state.currentNoteId || !confirm('Удалить эту заметку?')) return;
+  await api(`/api/notes/${state.currentNoteId}`, 'DELETE');
+  state.currentNoteId = null;
+  document.getElementById('note-title').value = '';
+  document.getElementById('note-body').value = '';
+  document.getElementById('note-tags').value = '';
+  renderPreview();
+  await loadMeta();
+  await loadNotes();
+}
+
+(async () => {
+  await loadMeta();
+  await loadNotes();
+  if (state.notes.length > 0) await openNote(state.notes[0].id);
+})();
+</script>
+</body>
+</html>
